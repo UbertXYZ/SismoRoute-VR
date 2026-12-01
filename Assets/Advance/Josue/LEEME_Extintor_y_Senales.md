@@ -4,7 +4,7 @@ Todo vive en `Assets/Advance/Josue/` (no toca carpetas de otros).
 
 | Carpeta | Qué hay |
 |---|---|
-| `Extintor/Scripts` | `ExtintorJosue` (agarrable y rocía), `FuegoApagable` (se agrega al fuego de Jheeremy), `AudioProceduralJosue`, `AyudaPruebaExtintor` (texto en pantalla) |
+| `Extintor/Scripts` | `ExtintorJosue` (agarrable y rocía), `AgarreSoloDeCercaJosue` (impide agarrarlo de lejos), `FuegoApagable` (se agrega al fuego de Jheeremy), `AudioProceduralJosue`, `AyudaPruebaExtintor` (texto en pantalla) |
 | `Extintor/Prefabs` | `Extintor`, `EstacionExtintor` (tablero + cartel + extintor puesto) |
 | `Senales/Prefabs` | 10 prefabs: 5 señales × versión `_Pared` y `_Poste` (imágenes en `Senales/Texturas`) |
 | `Bloqueos` | Generador aleatorio de fuego/rocas que siempre deja salida |
@@ -27,6 +27,8 @@ Después haz **commit de los `.prefab`, `.mat` y `.meta` generados** para que tu
 5. El texto de arriba a la izquierda muestra carga del extintor y estado del fuego.
 6. Con un visor VR: agarre con el botón de agarre y rocío con el gatillo.
 
+**Solo se agarra de cerca.** El prefab trae `AgarreSoloDeCercaJosue`: hay que acercar la mano a menos de **0.35 m** del extintor. Con el rayo, desde lejos, ni se resalta ni se agarra. Para cambiarlo, ajusta `Distancia Maxima` en ese componente (o desactívalo para volver al agarre a distancia).
+
 Ajustes en el prefab `Extintor` (componente `ExtintorJosue`): alcance, ángulo, duración de carga. En `FuegoApagable`: segundos para apagar y reavivado.
 
 ## 3. Audios
@@ -38,6 +40,9 @@ Solo estas 5 (salen de las imágenes de `Senales/Texturas`): **Botiquín**, **Ex
 Prefabs en `Senales/Prefabs`: `Senal_<Nombre>_Pared` y `Senal_<Nombre>_Poste`.
 - **`_Pared`**: solo el cartel, pivote en su centro. **`_Poste`**: con poste, pivote en el suelo.
 - **La imagen se ve por el lado −Z.** La flecha azul del gizmo debe apuntar **hacia la pared**.
+- **Luminiscencia:** cada señal lleva un hijo `ContornoLuminoso`, un marco de 3 cm con material emisivo del color de la señal (rojo, amarillo o verde), y el cartel también emite su propia imagen. Así se ven brillantes aunque el pasillo esté a oscuras (por ejemplo cuando se averían los focos durante el sismo).
+  - Para subir o bajar el brillo: en `Senales/Materiales`, el material `SenalBorde_<Nombre>` → campo **Emission** (el color HDR; su intensidad está en 3.5). El del cartel, `Senal_<Nombre>`, está en 1.3.
+  - Para que además haga **halo**, hace falta **Bloom** en el post-procesado. El perfil global (`Assets/DefaultVolumeProfile.asset`) no lo trae y es un archivo compartido, así que no lo toqué: si lo quieren, hay que añadir Bloom ahí o poner un Volume propio en la escena.
 - Para cambiar una imagen, reemplaza el `.png` (mismo nombre) y vuelve a crear los prefabs con el menú.
 
 Cómo ponerlas:

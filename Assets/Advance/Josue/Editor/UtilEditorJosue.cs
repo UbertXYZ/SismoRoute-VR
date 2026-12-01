@@ -36,6 +36,43 @@ public static class UtilEditorJosue
         return m;
     }
 
+    // Material que EMITE luz propia: se ve igual de brillante aunque el pasillo este a oscuras,
+    // y con Bloom (post-procesado) ademas produce un halo. Se usa en los contornos de las senales.
+    // 'textura' es opcional: si se pasa, la imagen tambien emite (la senal se lee en la oscuridad).
+    public static Material CrearMatEmisivo(string carpeta, string nombre, Color color, float intensidad = 2.5f, Texture2D textura = null)
+    {
+        AsegurarCarpeta(carpeta);
+        string ruta = carpeta + "/" + nombre + ".mat";
+        var m = AssetDatabase.LoadAssetAtPath<Material>(ruta);
+        bool nuevo = m == null;
+        Shader sh = Shader.Find("Universal Render Pipeline/Lit");
+        if (sh == null) sh = Shader.Find("Standard");
+        if (nuevo) m = new Material(sh);
+        // Si el material ya existia con otro shader (por ejemplo Unlit, que no tiene emision), se cambia:
+        // sin un shader con emision no hay luminiscencia.
+        else if (m.shader != sh) m.shader = sh;
+
+        m.color = color;
+        if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", color);
+        if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0f);
+        if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", 0.25f);
+        if (textura != null)
+        {
+            if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", textura);
+            m.mainTexture = textura;
+        }
+
+        // Emision (HDR): el color por encima de 1 es lo que hace el efecto de "luminoso".
+        m.EnableKeyword("_EMISSION");
+        m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+        if (m.HasProperty("_EmissionColor")) m.SetColor("_EmissionColor", color * Mathf.Max(0f, intensidad));
+        if (textura != null && m.HasProperty("_EmissionMap")) m.SetTexture("_EmissionMap", textura);
+
+        if (nuevo) AssetDatabase.CreateAsset(m, ruta);
+        else EditorUtility.SetDirty(m);
+        return m;
+    }
+
     // Pieza primitiva (sin collider por defecto: asi no estorba al jugador VR).
     public static GameObject Pieza(PrimitiveType tipo, string nombre, Transform padre, Vector3 pos, Vector3 escala,
                                    Material mat, Vector3? rotacion = null, bool conCollider = false)

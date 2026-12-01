@@ -69,6 +69,9 @@ public static class GeneradorExtintorJosue
         grab.attachTransform = agarre;
         grab.throwOnDetach = false;
 
+        // Solo se puede agarrar con la mano cerca, nunca a distancia con el rayo.
+        raiz.AddComponent<AgarreSoloDeCercaJosue>().distanciaMaxima = 0.35f;
+
         // --- Chorro (particulas) ---
         var chorro = CrearChorro(boquilla, chorroMat);
 
