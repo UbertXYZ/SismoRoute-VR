@@ -6,6 +6,10 @@ using UnityEngine;
 
 public class PisoConfig : MonoBehaviour
 {
+    private const string PrefijoBloqueoFuegoGenerado = "BloqueoFuego_";
+    private const string NombreFuegoSalidaSuperiorActivable = "BloqueoFuego_Salida_Superior_Activable";
+    private const string NombreFuegoSalidaInferiorInerte = "BloqueoFuego_Salida_Inferior_NoActivable";
+
     [System.Serializable]
     private class EstadoBloqueo
     {
@@ -13,6 +17,13 @@ public class PisoConfig : MonoBehaviour
         public bool yaActivado;
         public bool puedeActivarse;
     }
+
+    private sealed class CandidatoFuegoHabitacion
+    {
+        public readonly List<HabitacionConfig> habitaciones = new List<HabitacionConfig>();
+        public PasilloConfig pasillo;
+    }
+
     [Header("Piso Config")]
     public GameObject techoPisoPrefab;
     public GameObject losaPrefab;
@@ -46,6 +57,8 @@ public class PisoConfig : MonoBehaviour
     [Header("Extintores")]
     public GameObject cajaExtintorPrefab;
     [Min(0f)] public float alturaBaseExtintor = 1f;
+    [Header("Bloqueos Prefab")]
+    public GameObject bloqueoFuego;
     [Header("Escalera Config")]
     public GameObject escaleraPrefab;
     public bool cuatroEscaleras;
@@ -53,11 +66,16 @@ public class PisoConfig : MonoBehaviour
     public float largoEscalera = 5f;
     public float limiteEscaleraHabitacionX = 7f;
     public float limiteEscaleraHabitacionZ = 5f;
+    [Header("Señales")]
+    public GameObject senalEvacuacionPrefab;
     [Header("Bloqueos de Piso")]
     [SerializeField] private List<EstadoBloqueo> bloqueos = new List<EstadoBloqueo>();
+    [SerializeField, HideInInspector] private List<GameObject> fuegosCentralesSeleccionados = new List<GameObject>();
 
     private int[,] clasificacionHabitacionesCompartida;
     private int[,] clasificacionCentralGenerada;
+    [System.NonSerialized] private System.Random generadorAleatorioBloqueos;
+    [System.NonSerialized] private bool fuegosCentralesConfigurados;
     [System.NonSerialized] private PCGPabellonUniversitario generadorEdificio;
     private bool preparacionIniciada;
     private bool preparacionFinalizada;
@@ -96,6 +114,66 @@ public class PisoConfig : MonoBehaviour
 
         resultado.Sort((a, b) => string.CompareOrdinal(NombreEscaleraEnPiso(a), NombreEscaleraEnPiso(b)));
         return resultado;
+    }
+
+    public List<EscaleraConfig> ObtenerEscalerasConfig()
+    {
+        EscaleraConfig[] encontradas = GetComponentsInChildren<EscaleraConfig>(true);
+        List<EscaleraConfig> resultado = new List<EscaleraConfig>(encontradas);
+        resultado.RemoveAll(escalera => escalera == null);
+        resultado.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
+        return resultado;
+    }
+
+    public List<GameObject> ObtenerBloqueosFuegoCentral()
+    {
+        if (fuegosCentralesSeleccionados == null)
+            fuegosCentralesSeleccionados = new List<GameObject>();
+        return new List<GameObject>(fuegosCentralesSeleccionados);
+    }
+
+    public void PrepararBloqueosFuegoCentral()
+    {
+        if (fuegosCentralesSeleccionados == null)
+            fuegosCentralesSeleccionados = new List<GameObject>();
+
+        BloqueHabitacion[] bloques = GetComponentsInChildren<BloqueHabitacion>(true);
+        List<BloqueHabitacion> bloquesCentrales = new List<BloqueHabitacion>();
+        foreach (BloqueHabitacion bloque in bloques)
+        {
+            if (bloque != null && bloque.name == "BloqueHabitaciones_Central")
+                bloquesCentrales.Add(bloque);
+        }
+
+        bool tieneSeleccionValida = fuegosCentralesSeleccionados.Exists(objeto => objeto != null);
+        if ((!fuegosCentralesConfigurados || !tieneSeleccionValida) && bloqueoFuego != null)
+        {
+            foreach (BloqueHabitacion bloque in bloquesCentrales)
+            {
+                if (bloque.habitaciones == null || bloque.habitaciones.Count == 0)
+                    continue;
+
+                // Compatibilidad con pisos ya guardados en escena: reconstruye la
+                // selección aleatoria usando las habitaciones y pasillos existentes.
+                GenerarBloqueosFuegoCentral(bloque);
+                break;
+            }
+        }
+
+        PrepararBloqueosFuegoSalidas();
+        fuegosCentralesConfigurados = true;
+        foreach (BloqueHabitacion bloque in bloquesCentrales)
+            DesactivarBloqueosFuegoGenerados(bloque.transform);
+        EstablecerBloqueosFuegoCentral(false);
+    }
+
+    public void EstablecerBloqueosFuegoCentral(bool activos)
+    {
+        foreach (GameObject bloqueo in ObtenerBloqueosFuegoCentral())
+        {
+            if (bloqueo != null)
+                bloqueo.SetActive(activos);
+        }
     }
 
     private string NombreEscaleraEnPiso(BloqueoEscalera bloqueo)
@@ -268,6 +346,10 @@ public class PisoConfig : MonoBehaviour
         finalizacionIniciada = false;
         generacionFinalizada = false;
         clasificacionCentralGenerada = null;
+        generadorAleatorioBloqueos = null;
+        fuegosCentralesConfigurados = false;
+        if (fuegosCentralesSeleccionados != null)
+            fuegosCentralesSeleccionados.Clear();
     }
 
     private static int[,] ClonarMatriz(int[,] origen)
@@ -292,14 +374,35 @@ public class PisoConfig : MonoBehaviour
         go.name = nombre;
         return go;
     }
-    private void CrearEscalera(Vector3 localPos, Quaternion localRot, string nombre, bool esPrimerPiso)
+    private void CrearEscalera(Vector3 localPos, Quaternion localRot, string nombre, bool conPared)
     {
         GameObject go = ObtenerOInstanciar(escaleraPrefab, nombre);
         go.transform.localPosition = localPos;
         go.transform.localRotation = localRot;
 
         EscaleraConfig comp = go.GetComponent<EscaleraConfig>();
-        if (comp != null) comp.Configurar(esPrimerPiso);
+        if (comp != null)
+        {
+            int indiceMaterialSenal = 2;
+            if (conPared)
+            {
+                // Cada escalera se relaciona con el Pasillo X (superior o
+                // inferior) que tenga más cerca, calculado en coordenadas
+                // locales del piso. Ambos pasillos están centrados en X = 0.
+                float minZ = -largoPabellon * 0.5f;
+                float maxZ = largoPabellon * 0.5f;
+                float zPasilloInferior = minZ + largoEscalera + anchoPasillos * 0.5f;
+                float zPasilloSuperior = maxZ - largoEscalera - anchoPasillos * 0.5f;
+                float distanciaInferior = Mathf.Abs(localPos.z - zPasilloInferior);
+                float distanciaSuperior = Mathf.Abs(localPos.z - zPasilloSuperior);
+                bool escaleraJuntoAlPasilloInferior = distanciaInferior <= distanciaSuperior;
+                // Las señales se orientan según el Pasillo X asociado: superior
+                // usa flecha derecha (0) e inferior flecha izquierda (1).
+                indiceMaterialSenal = escaleraJuntoAlPasilloInferior ? 1 : 0;
+            }
+
+            comp.Configurar(conPared, senalEvacuacionPrefab, indiceMaterialSenal);
+        }
 
         BloqueoEscalera bloqueoEscalera = go.GetComponentInChildren<BloqueoEscalera>(true);
         if (bloqueos == null)
@@ -466,9 +569,409 @@ public class PisoConfig : MonoBehaviour
 
             if (clasificacionHabitacionesCompartida == null)
                 clasificacionCentralGenerada = ObtenerClasificacionRealGenerada(bloque);
+
+            GenerarBloqueosFuegoCentral(bloque);
+
+            // La señalización se calcula cuando el bloque central y sus paredes
+            // ya están configurados; el generador recorre solo este piso.
+            SenalizacionEvacuacionPasillos.Generar(
+                this,
+                generadorEdificio != null ? generadorEdificio.transform : transform.root,
+                senalEvacuacionPrefab);
         }
         bloqueCentralGenerado = true;
         return bloque;
+    }
+
+    private void GenerarBloqueosFuegoCentral(BloqueHabitacion bloque)
+    {
+        if (bloque == null)
+            return;
+
+        fuegosCentralesConfigurados = true;
+
+        if (fuegosCentralesSeleccionados == null)
+            fuegosCentralesSeleccionados = new List<GameObject>();
+        else
+            fuegosCentralesSeleccionados.Clear();
+
+        DesactivarBloqueosFuegoGenerados(bloque.transform);
+        if (bloqueoFuego == null)
+            return;
+
+        // Se integra cada Pasillo Z como un candidato dentro de la lista A
+        // de la columna más cercana. Así su selección comparte la misma regla
+        // de mitad aleatoria que las filas de habitaciones.
+        HashSet<PasilloConfig> pasillosZUnicos = new HashSet<PasilloConfig>();
+        List<PasilloConfig> pasillosZ = new List<PasilloConfig>();
+        if (bloque.pasillosZ != null)
+        {
+            foreach (PasilloConfig pasilloZ in bloque.pasillosZ)
+            {
+                if (pasilloZ == null || !pasilloZ.gameObject.activeInHierarchy
+                    || !pasillosZUnicos.Add(pasilloZ))
+                    continue;
+                pasillosZ.Add(pasilloZ);
+            }
+        }
+        List<Vector2Int> gruposColumnas = ObtenerRangosSubgrupo(
+            bloque.n, bloque.CalcularCortesN());
+
+        foreach (Vector2Int rangoColumnas in gruposColumnas)
+        {
+            List<CandidatoFuegoHabitacion> listaA = new List<CandidatoFuegoHabitacion>();
+            List<CandidatoFuegoHabitacion> listaB = new List<CandidatoFuegoHabitacion>();
+
+            if (bloque.habitaciones != null)
+            {
+                for (int fila = 0; fila < bloque.m; fila++)
+                {
+                    CandidatoFuegoHabitacion candidatoA = new CandidatoFuegoHabitacion();
+                    CandidatoFuegoHabitacion candidatoB = new CandidatoFuegoHabitacion();
+
+                    for (int columna = rangoColumnas.x; columna < rangoColumnas.y; columna++)
+                    {
+                        int indiceHabitacion = fila * bloque.n + columna;
+                        if (indiceHabitacion < 0 || indiceHabitacion >= bloque.habitaciones.Count)
+                            continue;
+
+                        HabitacionConfig habitacion = bloque.habitaciones[indiceHabitacion];
+                        if (habitacion == null)
+                            continue;
+
+                        bool puertaHaciaDerechaZ = habitacion.puertasDerecha > 0;
+                        bool puertaHaciaIzquierdaZ = habitacion.puertasIzquierda > 0;
+                        if (puertaHaciaDerechaZ || puertaHaciaIzquierdaZ)
+                        {
+                            // Una habitación pertenece a una sola lista, aunque
+                            // tenga puertas a ambos lados del pasillo Z.
+                            int anchoSubgrupo = rangoColumnas.y - rangoColumnas.x;
+                            bool estaEnMitadA = columna - rangoColumnas.x < (anchoSubgrupo + 1) / 2;
+                            bool vaA = puertaHaciaDerechaZ
+                                && (!puertaHaciaIzquierdaZ || estaEnMitadA);
+                            if (vaA)
+                                candidatoA.habitaciones.Add(habitacion);
+                            else
+                                candidatoB.habitaciones.Add(habitacion);
+                            continue;
+                        }
+
+                        // Las filas alternan entre A y B. Si hay cinco índices,
+                        // A recibe tres y B dos; cada una mantiene al menos un
+                        // candidato libre después del sorteo.
+                        if ((fila & 1) == 0)
+                            candidatoA.habitaciones.Add(habitacion);
+                        else
+                            candidatoB.habitaciones.Add(habitacion);
+                    }
+
+                    if (candidatoA.habitaciones.Count > 0)
+                        listaA.Add(candidatoA);
+                    if (candidatoB.habitaciones.Count > 0)
+                        listaB.Add(candidatoB);
+                }
+            }
+
+            int indiceGrupo = gruposColumnas.IndexOf(rangoColumnas);
+            foreach (PasilloConfig pasilloZ in pasillosZ)
+            {
+                if (ObtenerIndiceGrupoColumnasMasCercano(bloque, gruposColumnas, pasilloZ)
+                    != indiceGrupo)
+                    continue;
+
+                CandidatoFuegoHabitacion candidatoPasillo = new CandidatoFuegoHabitacion
+                {
+                    pasillo = pasilloZ
+                };
+                listaA.Add(candidatoPasillo);
+            }
+
+            CrearFuegosEnMitadDeIndices(bloque, listaA);
+            CrearFuegosEnMitadDeIndices(bloque, listaB);
+        }
+
+        PrepararBloqueosFuegoSalidas();
+    }
+
+    private static int ObtenerIndiceGrupoColumnasMasCercano(
+        BloqueHabitacion bloque, List<Vector2Int> gruposColumnas, PasilloConfig pasillo)
+    {
+        if (bloque == null || pasillo == null || gruposColumnas == null || gruposColumnas.Count == 0)
+            return -1;
+
+        Vector3 posicionPasillo = bloque.transform.InverseTransformPoint(pasillo.transform.position);
+        int indiceMasCercano = 0;
+        float distanciaMinima = float.PositiveInfinity;
+
+        for (int indiceGrupo = 0; indiceGrupo < gruposColumnas.Count; indiceGrupo++)
+        {
+            Vector2Int rango = gruposColumnas[indiceGrupo];
+            float sumaX = 0f;
+            int cantidad = 0;
+            if (bloque.habitaciones != null)
+            {
+                for (int fila = 0; fila < bloque.m; fila++)
+                {
+                    for (int columna = rango.x; columna < rango.y; columna++)
+                    {
+                        int indiceHabitacion = fila * bloque.n + columna;
+                        if (indiceHabitacion < 0 || indiceHabitacion >= bloque.habitaciones.Count)
+                            continue;
+
+                        HabitacionConfig habitacion = bloque.habitaciones[indiceHabitacion];
+                        if (habitacion == null)
+                            continue;
+
+                        sumaX += bloque.transform.InverseTransformPoint(habitacion.transform.position).x;
+                        cantidad++;
+                    }
+                }
+            }
+
+            float centroX = cantidad > 0
+                ? sumaX / cantidad
+                : (rango.x + rango.y - 1) * 0.5f;
+            float distancia = Mathf.Abs(posicionPasillo.x - centroX);
+            if (distancia < distanciaMinima)
+            {
+                distanciaMinima = distancia;
+                indiceMasCercano = indiceGrupo;
+            }
+        }
+
+        return indiceMasCercano;
+    }
+
+    private static List<Vector2Int> ObtenerRangosSubgrupo(int cantidad, List<int> cortes)
+    {
+        List<Vector2Int> rangos = new List<Vector2Int>();
+        int inicio = 0;
+        if (cortes != null)
+        {
+            foreach (int corte in cortes)
+            {
+                int fin = Mathf.Clamp(corte, 0, cantidad);
+                if (fin <= inicio)
+                    continue;
+
+                rangos.Add(new Vector2Int(inicio, fin));
+                inicio = fin;
+            }
+        }
+
+        if (inicio < cantidad)
+            rangos.Add(new Vector2Int(inicio, cantidad));
+
+        return rangos;
+    }
+
+    private void CrearFuegosEnMitadDeIndices(
+        BloqueHabitacion bloque,
+        List<CandidatoFuegoHabitacion> lista)
+    {
+        if (bloque == null || lista == null || lista.Count == 0)
+            return;
+
+        SeleccionarIndicesAleatorios(lista.Count, out List<int> indicesSeleccionados);
+        foreach (int indice in indicesSeleccionados)
+        {
+            CandidatoFuegoHabitacion candidato = lista[indice];
+            if (candidato == null)
+                continue;
+
+            if (candidato.pasillo != null)
+            {
+                CrearOActualizarBloqueoFuego(
+                    bloque,
+                    PrefijoBloqueoFuegoGenerado + "PasilloZ_" + candidato.pasillo.name,
+                    candidato.pasillo.transform.position,
+                    candidato.pasillo.transform.rotation);
+                continue;
+            }
+
+            if (candidato.habitaciones.Count == 0)
+                continue;
+
+            HabitacionConfig habitacion = candidato.habitaciones[
+                ObtenerGeneradorAleatorioBloqueos().Next(0, candidato.habitaciones.Count)];
+            if (habitacion == null)
+                continue;
+
+            CrearOActualizarBloqueoFuego(
+                bloque,
+                PrefijoBloqueoFuegoGenerado + "Habitacion_" + habitacion.name,
+                habitacion.transform.position,
+                habitacion.transform.rotation);
+        }
+    }
+
+    private void SeleccionarIndicesAleatorios(int cantidad, out List<int> seleccionados)
+    {
+        seleccionados = new List<int>();
+        if (cantidad <= 0)
+            return;
+
+        System.Random generador = ObtenerGeneradorAleatorioBloqueos();
+
+        List<int> indices = new List<int>(cantidad);
+        for (int i = 0; i < cantidad; i++)
+            indices.Add(i);
+
+        // Redondea la mitad hacia arriba (3 elementos producen 2 fuegos) y
+        // siempre conserva como mínimo un índice sin bloqueo.
+        int cantidadSeleccionada = Mathf.Min(Mathf.CeilToInt(cantidad * 0.5f), cantidad - 1);
+        if (cantidadSeleccionada <= 0)
+            return;
+
+        for (int i = 0; i < cantidadSeleccionada; i++)
+        {
+            int elegido = generador.Next(i, indices.Count);
+            (indices[i], indices[elegido]) = (indices[elegido], indices[i]);
+            seleccionados.Add(indices[i]);
+        }
+    }
+
+    private System.Random ObtenerGeneradorAleatorioBloqueos()
+    {
+        if (generadorAleatorioBloqueos == null)
+        {
+            int semilla = unchecked(System.Environment.TickCount ^ GetInstanceID() ^ (indicePiso * 397));
+            generadorAleatorioBloqueos = new System.Random(semilla);
+        }
+        return generadorAleatorioBloqueos;
+    }
+
+    private void DesactivarBloqueosFuegoGenerados(Transform raiz)
+    {
+        for (int i = 0; i < raiz.childCount; i++)
+        {
+            Transform hijo = raiz.GetChild(i);
+            if (hijo != null && hijo.name.StartsWith(PrefijoBloqueoFuegoGenerado))
+                hijo.gameObject.SetActive(false);
+        }
+    }
+
+    private void CrearOActualizarBloqueoFuego(
+        BloqueHabitacion bloque,
+        string nombre,
+        Vector3 posicion,
+        Quaternion rotacion)
+    {
+        Transform existente = bloque.transform.Find(nombre);
+        GameObject instancia = existente != null
+            ? existente.gameObject
+            : Instantiate(bloqueoFuego, bloque.transform, false);
+
+        instancia.name = nombre;
+        instancia.transform.SetPositionAndRotation(posicion, rotacion);
+        // El ControladorNivel los activa al comenzar el sismo.
+        instancia.SetActive(false);
+        if (fuegosCentralesSeleccionados == null)
+            fuegosCentralesSeleccionados = new List<GameObject>();
+        if (!fuegosCentralesSeleccionados.Contains(instancia))
+            fuegosCentralesSeleccionados.Add(instancia);
+    }
+
+    private void PrepararBloqueosFuegoSalidas()
+    {
+        if (!esPrimerPiso)
+            return;
+
+        PasilloConfig pasilloInferior = BuscarPasilloXPiso("Pasillo_X_Inferior");
+        PasilloConfig pasilloSuperior = BuscarPasilloXPiso("Pasillo_X_Superior");
+        if (pasilloSuperior != null)
+            AsegurarBloqueoFuegoSalida(pasilloSuperior, NombreFuegoSalidaSuperiorActivable, true);
+        if (pasilloInferior != null)
+            AsegurarBloqueoFuegoSalida(pasilloInferior, NombreFuegoSalidaInferiorInerte, false);
+    }
+
+    private PasilloConfig BuscarPasilloXPiso(string nombre)
+    {
+        PasilloConfig[] pasillos = GetComponentsInChildren<PasilloConfig>(true);
+        foreach (PasilloConfig pasillo in pasillos)
+        {
+            if (pasillo != null && pasillo.transform.parent == transform && pasillo.name == nombre)
+                return pasillo;
+        }
+
+        return null;
+    }
+
+    private void AsegurarBloqueoFuegoSalida(PasilloConfig pasillo, string nombre, bool activable)
+    {
+        if (pasillo == null || bloqueoFuego == null)
+            return;
+
+        Transform existente = transform.Find(nombre);
+        GameObject instancia = existente != null
+            ? existente.gameObject
+            : Instantiate(bloqueoFuego, transform, false);
+        instancia.name = nombre;
+        instancia.transform.SetParent(transform, false);
+        instancia.transform.localRotation = Quaternion.identity;
+
+        Vector3 centroPasilloLocal = transform.InverseTransformPoint(pasillo.transform.position);
+        instancia.transform.localPosition = new Vector3(0f, centroPasilloLocal.y, centroPasilloLocal.z);
+
+        Transform colliderTransform = instancia.transform.Find("ColliderBloqueo");
+        BoxCollider collider = colliderTransform != null
+            ? colliderTransform.GetComponent<BoxCollider>()
+            : instancia.GetComponentInChildren<BoxCollider>(true);
+        float extremoDerechoCollider = collider != null
+            ? ObtenerExtremoDerechoColliderLocal(instancia.transform, collider)
+            : 0f;
+
+        // El pasillo X sale hacia +X. El límite exterior del BoxCollider queda
+        // dentro del edificio, dejando un pequeño margen para que no atraviese
+        // la fachada hacia la vereda.
+        float margenInterior = 0.05f;
+        float posicionX = anchoPabellon * 0.5f - extremoDerechoCollider - margenInterior;
+        instancia.transform.localPosition = new Vector3(
+            posicionX, centroPasilloLocal.y, centroPasilloLocal.z);
+
+        FuegoAlto fuego = instancia.GetComponent<FuegoAlto>();
+        if (fuego != null)
+            fuego.activarAlIniciar = false;
+        instancia.SetActive(false);
+
+        if (fuegosCentralesSeleccionados == null)
+            fuegosCentralesSeleccionados = new List<GameObject>();
+
+        if (activable)
+        {
+            if (!fuegosCentralesSeleccionados.Contains(instancia))
+                fuegosCentralesSeleccionados.Add(instancia);
+        }
+        else
+        {
+            while (fuegosCentralesSeleccionados.Remove(instancia)) { }
+        }
+    }
+
+    private float ObtenerExtremoDerechoColliderLocal(Transform raiz, BoxCollider collider)
+    {
+        Vector3 medio = collider.center;
+        Vector3 semiextension = collider.size * 0.5f;
+        float maximoX = float.NegativeInfinity;
+
+        for (int x = -1; x <= 1; x += 2)
+        {
+            for (int y = -1; y <= 1; y += 2)
+            {
+                for (int z = -1; z <= 1; z += 2)
+                {
+                    Vector3 puntoCollider = medio + Vector3.Scale(
+                        semiextension, new Vector3(x, y, z));
+                    Vector3 puntoLocalPiso = transform.InverseTransformPoint(
+                        collider.transform.TransformPoint(puntoCollider));
+                    Vector3 puntoLocalRaiz = raiz.InverseTransformPoint(
+                        transform.TransformPoint(puntoLocalPiso));
+                    maximoX = Mathf.Max(maximoX, puntoLocalRaiz.x);
+                }
+            }
+        }
+
+        return float.IsNegativeInfinity(maximoX) ? 0f : maximoX;
     }
 
     private static int[,] ObtenerClasificacionRealGenerada(BloqueHabitacion bloque)

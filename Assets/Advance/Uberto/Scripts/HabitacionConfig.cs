@@ -326,6 +326,14 @@ public class HabitacionConfig : MonoBehaviour
     // ──────────────────────────────────────────────────────────
     private void ActualizarLuces()
     {
+#if UNITY_EDITOR
+        // OnValidate también se ejecuta sobre el asset del prefab. No se deben
+        // crear hijos bajo ese objeto persistente; las instancias de escena y
+        // el juego continúan actualizando las luces normalmente.
+        if (UnityEditor.EditorUtility.IsPersistent(this))
+            return;
+#endif
+
         // Asegurar contenedor
         if (contenedorLuces == null)
         {

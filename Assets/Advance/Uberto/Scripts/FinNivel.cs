@@ -126,12 +126,7 @@ public sealed class FinNivel : MonoBehaviour
 
     private void PrepararEntradaUI()
     {
-        EventSystem eventSystem = EventSystem.current;
-        if (eventSystem == null)
-        {
-            GameObject eventSystemObject = new GameObject("EventSystem", typeof(EventSystem));
-            eventSystem = eventSystemObject.GetComponent<EventSystem>();
-        }
+        EventSystem eventSystem = ObtenerEventSystemUnico();
 
         foreach (BaseInputModule inputModule in eventSystem.GetComponents<BaseInputModule>())
         {
@@ -147,6 +142,57 @@ public sealed class FinNivel : MonoBehaviour
 
         if (canvas.GetComponent<TrackedDeviceGraphicRaycaster>() == null)
             canvas.AddComponent<TrackedDeviceGraphicRaycaster>();
+    }
+
+    private static EventSystem ObtenerEventSystemUnico()
+    {
+        EventSystem[] encontrados = Object.FindObjectsByType<EventSystem>(
+            FindObjectsInactive.Include, FindObjectsSortMode.None);
+
+        EventSystem principal = EventSystem.current;
+        if (principal == null)
+        {
+            foreach (EventSystem encontrado in encontrados)
+            {
+                if (encontrado != null && encontrado.isActiveAndEnabled)
+                {
+                    principal = encontrado;
+                    break;
+                }
+            }
+        }
+
+        if (principal == null && encontrados.Length > 0)
+        {
+            principal = encontrados[0];
+            if (principal != null)
+            {
+                if (!principal.gameObject.activeInHierarchy)
+                    principal.gameObject.SetActive(true);
+                principal.enabled = true;
+            }
+        }
+
+        if (principal == null)
+        {
+            GameObject eventSystemObject = new GameObject("EventSystem", typeof(EventSystem));
+            principal = eventSystemObject.GetComponent<EventSystem>();
+        }
+
+        foreach (EventSystem encontrado in encontrados)
+        {
+            if (encontrado == null || encontrado == principal)
+                continue;
+
+            if (encontrado.gameObject != principal.gameObject)
+            {
+                foreach (BaseInputModule modulo in encontrado.GetComponents<BaseInputModule>())
+                    modulo.enabled = false;
+            }
+            encontrado.enabled = false;
+        }
+
+        return principal;
     }
 
     private static void CrearBoton(string nombre, string etiqueta, Transform padre, float posicionY,

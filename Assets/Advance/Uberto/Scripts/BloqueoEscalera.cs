@@ -68,10 +68,30 @@ public class BloqueoEscalera : BloqueoBase
         activacionPermitidaPorSismo = false;
     }
 
+    public void DesactivarPorCoberturaDeRoca()
+    {
+        decisionTomada = true;
+        activacionPermitidaPorSismo = false;
+        if (colliderBloqueo != null)
+            colliderBloqueo.enabled = false;
+        if (obstaculoNavMesh != null)
+            obstaculoNavMesh.enabled = false;
+        enabled = false;
+    }
+
     protected override IEnumerator Ejecutar()
     {
+        EscaleraConfig escalera = GetComponentInParent<EscaleraConfig>();
+        bool bloqueoConfigurado = escalera != null && escalera.ActivableEnSismo;
+        if (bloqueoConfigurado)
+            escalera.ActivarBloqueoSeleccionado();
+
         Sonar(sonidoDerrumbe);
         BloquearRuta();
+
+        if (bloqueoConfigurado && escalera.TipoBloqueo == TipoBloqueoEscalera.Fuego)
+            yield break;
+
         yield return StartCoroutine(ReproducirAnimaciones());
     }
 

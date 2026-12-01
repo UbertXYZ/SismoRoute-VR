@@ -4,6 +4,7 @@ using UnityEngine.XR.Interaction.Toolkit.Locomotion;
 using UnityEngine.XR.Interaction.Toolkit.Locomotion.Gravity;
 using UnityEngine.XR.Interaction.Toolkit.Locomotion.Movement;
 using UnityEngine.XR;
+using UnityEngine.InputSystem;
 
 [DisallowMultipleComponent]
 [RequireComponent(typeof(CharacterController))]
@@ -35,14 +36,29 @@ public sealed class PlayerController : MonoBehaviour
     [SerializeField, Min(0f)] private float gravityScale = 1f;
     [SerializeField, Min(0.1f)] private float terminalVelocity = 50f;
 
+    [Header("Giro")]
+    [Tooltip("Velocidad de giro horizontal con el joystick derecho, en grados por segundo.")]
+    [SerializeField, Min(0f)] private float velocidadGiro = 90f;
+    [SerializeField, Range(0f, 0.5f)] private float zonaMuertaGiro = 0.15f;
+    [Header("Vista escritorio / simulador")]
+    [Tooltip("Sensibilidad en grados por píxel al mirar manteniendo pulsado el botón derecho del ratón sin tracking de HMD.")]
+    [SerializeField, Min(0f)] private float sensibilidadMouseVista = 0.12f;
+    [SerializeField, Range(30f, 89f)] private float limiteVerticalMouse = 85f;
+
     [Header("Detección de suelo")]
     [SerializeField] private LayerMask collisionLayers;
     [SerializeField, Min(0.01f)] private float groundProbeDistance = 0.12f;
     [SerializeField, Range(0.5f, 1f)] private float groundProbeRadiusFactor = 0.8f;
 
     private ContinuousMoveProvider moveProvider;
+    private InputAction giroJoystickDerecho;
+    private float giroMouseYaw;
+    private float giroMousePitch;
+    private bool giroMouseInicializado;
     private float verticalVelocity;
-    private InputDevice headDevice;
+    private UnityEngine.XR.InputDevice headDevice;
+    private UnityEngine.XR.InputDevice leftHandDevice;
+    private UnityEngine.XR.InputDevice rightHandDevice;
     private int lastSideCollisionFrame = -1;
     private Collider lastSideCollider;
     private Vector3 lastSideCollisionNormal;
@@ -65,6 +81,12 @@ public sealed class PlayerController : MonoBehaviour
         ResolveCharacterController();
         ResolveHeadTransform();
         ResolveMoveProvider();
+        giroJoystickDerecho = new InputAction(
+            "Giro joystick derecho",
+            InputActionType.Value,
+            "<XRController>{RightHand}/{Primary2DAxis}",
+            processors: "StickDeadzone",
+            expectedControlType: "Vector2");
 
         if (collisionLayers.value == 0)
             collisionLayers = Physics.DefaultRaycastLayers;
@@ -90,6 +112,8 @@ public sealed class PlayerController : MonoBehaviour
             moveProvider.leftHandMoveInput?.EnableDirectActionIfModeUsed();
             moveProvider.rightHandMoveInput?.EnableDirectActionIfModeUsed();
         }
+
+        giroJoystickDerecho?.Enable();
     }
 
     private void OnDisable()
@@ -101,11 +125,19 @@ public sealed class PlayerController : MonoBehaviour
             moveProvider.leftHandMoveInput?.DisableDirectActionIfModeUsed();
             moveProvider.rightHandMoveInput?.DisableDirectActionIfModeUsed();
         }
+
+        giroJoystickDerecho?.Disable();
+    }
+
+    private void OnDestroy()
+    {
+        giroJoystickDerecho?.Dispose();
     }
 
     private void Update()
     {
         ApplyHeadPoseFromXR();
+        AplicarGiroMouseSinTracking();
 
         if (characterController == null || !characterController.enabled)
             return;
@@ -122,16 +154,25 @@ public sealed class PlayerController : MonoBehaviour
             verticalVelocity = Mathf.Max(verticalVelocity + Physics.gravity.y * gravityScale * deltaTime, -terminalVelocity);
 
         Vector2 input = Vector2.zero;
+        Vector2 inputGiro = Vector2.zero;
         if (moveProvider != null)
         {
             if (moveProvider.leftHandMoveInput != null)
                 input += moveProvider.leftHandMoveInput.ReadValue();
-            if (moveProvider.rightHandMoveInput != null)
-                input += moveProvider.rightHandMoveInput.ReadValue();
 
             if (!enableStrafe)
                 input.x = 0f;
         }
+
+        if (giroJoystickDerecho != null && giroJoystickDerecho.enabled)
+            inputGiro = giroJoystickDerecho.ReadValue<Vector2>();
+
+        // Mantiene compatibilidad con proveedores configurados con otra ruta de entrada.
+        if (inputGiro.sqrMagnitude <= zonaMuertaGiro * zonaMuertaGiro
+            && moveProvider != null && moveProvider.rightHandMoveInput != null)
+            inputGiro = moveProvider.rightHandMoveInput.ReadValue();
+
+        AplicarGiroJoystick(inputGiro.x, deltaTime);
 
         input = Vector2.ClampMagnitude(input, 1f);
         Vector3 forward = GetMoveForward();
@@ -173,6 +214,10 @@ public sealed class PlayerController : MonoBehaviour
         skinWidth = Mathf.Max(0.01f, skinWidth);
         minMoveDistance = Mathf.Max(0f, minMoveDistance);
         velocidad = Mathf.Max(0f, velocidad);
+        velocidadGiro = Mathf.Max(0f, velocidadGiro);
+        zonaMuertaGiro = Mathf.Clamp(zonaMuertaGiro, 0f, 0.5f);
+        sensibilidadMouseVista = Mathf.Max(0f, sensibilidadMouseVista);
+        limiteVerticalMouse = Mathf.Clamp(limiteVerticalMouse, 30f, 89f);
         inAirControlModifier = Mathf.Clamp01(inAirControlModifier);
         gravityScale = Mathf.Max(0f, gravityScale);
         terminalVelocity = Mathf.Max(0.1f, terminalVelocity);
@@ -252,7 +297,7 @@ public sealed class PlayerController : MonoBehaviour
     {
         if (headTransform == null)
         {
-            Camera headCamera = GetComponentInChildren<Camera>();
+            Camera headCamera = GetComponentInChildren<Camera>(true);
             if (headCamera != null)
                 headTransform = headCamera.transform;
         }
@@ -273,16 +318,20 @@ public sealed class PlayerController : MonoBehaviour
         if (headTransform == null)
             return;
 
+        ActualizarDispositivosXR();
         if (!headDevice.isValid)
-            headDevice = InputDevices.GetDeviceAtXRNode(XRNode.Head);
+        {
+            if (!leftHandDevice.isValid && !rightHandDevice.isValid)
+                AplicarAlturaDePersonaSinDispositivos();
+            return;
+        }
 
-        if (!headDevice.isValid ||
-            !headDevice.TryGetFeatureValue(CommonUsages.deviceRotation, out Quaternion headRotation))
+        if (!headDevice.TryGetFeatureValue(UnityEngine.XR.CommonUsages.deviceRotation, out Quaternion headRotation))
             return;
 
         // No sobrescribir la pose con datos sin inicializar mientras OpenXR todavía
         // está iniciando el tracking del visor.
-        if (headDevice.TryGetFeatureValue(CommonUsages.isTracked, out bool isTracked) && !isTracked)
+        if (headDevice.TryGetFeatureValue(UnityEngine.XR.CommonUsages.isTracked, out bool isTracked) && !isTracked)
             return;
 
         if (TryGetValidHeadPosition(out Vector3 headPosition))
@@ -297,8 +346,8 @@ public sealed class PlayerController : MonoBehaviour
 
     private bool TryGetValidHeadPosition(out Vector3 headPosition)
     {
-        if (!headDevice.TryGetFeatureValue(CommonUsages.centerEyePosition, out headPosition) &&
-            !headDevice.TryGetFeatureValue(CommonUsages.devicePosition, out headPosition))
+        if (!headDevice.TryGetFeatureValue(UnityEngine.XR.CommonUsages.centerEyePosition, out headPosition) &&
+            !headDevice.TryGetFeatureValue(UnityEngine.XR.CommonUsages.devicePosition, out headPosition))
             return false;
 
         return IsFinite(headPosition.x) && IsFinite(headPosition.y) && IsFinite(headPosition.z);
@@ -359,6 +408,65 @@ public sealed class PlayerController : MonoBehaviour
         return fallbackForward.sqrMagnitude > 0.0001f ? fallbackForward.normalized : Vector3.forward;
     }
 
+    private void AplicarGiroJoystick(float entradaHorizontal, float deltaTime)
+    {
+        if (velocidadGiro <= 0f || deltaTime <= 0f)
+            return;
+
+        float magnitud = Mathf.Abs(entradaHorizontal);
+        if (magnitud <= zonaMuertaGiro)
+            return;
+
+        float rangoUtil = Mathf.Max(0.001f, 1f - zonaMuertaGiro);
+        float giroNormalizado = Mathf.Sign(entradaHorizontal)
+            * Mathf.Clamp01((magnitud - zonaMuertaGiro) / rangoUtil);
+        Transform origen = xrOriginTransform != null ? xrOriginTransform : transform;
+        origen.Rotate(Vector3.up, giroNormalizado * velocidadGiro * deltaTime, Space.World);
+    }
+
+    private void AplicarGiroMouseSinTracking()
+    {
+        if (headTransform == null)
+            return;
+
+        Mouse mouse = Mouse.current;
+        if (mouse == null)
+            return;
+
+        // Si el HMD real o simulado reporta tracking, su pose controla la cámara.
+        // El ratón solo mira directamente cuando no hay una pose rastreada.
+        if (HasTrackedHeadset())
+        {
+            giroMouseInicializado = false;
+            return;
+        }
+
+        if (!mouse.rightButton.isPressed)
+        {
+            giroMouseInicializado = false;
+            return;
+        }
+
+        if (!giroMouseInicializado)
+        {
+            Vector3 angulos = headTransform.localEulerAngles;
+            giroMouseYaw = angulos.y;
+            giroMousePitch = Mathf.DeltaAngle(0f, angulos.x);
+            giroMouseInicializado = true;
+        }
+
+        Vector2 delta = mouse.delta.ReadValue();
+        if (!IsFinite(delta.x) || !IsFinite(delta.y))
+            return;
+
+        giroMouseYaw = Mathf.Repeat(giroMouseYaw + delta.x * sensibilidadMouseVista, 360f);
+        giroMousePitch = Mathf.Clamp(
+            giroMousePitch - delta.y * sensibilidadMouseVista,
+            -limiteVerticalMouse,
+            limiteVerticalMouse);
+        headTransform.localRotation = Quaternion.Euler(giroMousePitch, giroMouseYaw, 0f);
+    }
+
     private void ApplyFixedControllerDimensions()
     {
         if (characterController == null)
@@ -380,12 +488,28 @@ public sealed class PlayerController : MonoBehaviour
 
     private bool HasTrackedHeadset()
     {
+        return headDevice.isValid &&
+               headDevice.TryGetFeatureValue(UnityEngine.XR.CommonUsages.isTracked, out bool isTracked) &&
+               isTracked;
+    }
+
+    private void ActualizarDispositivosXR()
+    {
         if (!headDevice.isValid)
             headDevice = InputDevices.GetDeviceAtXRNode(XRNode.Head);
+        if (!leftHandDevice.isValid)
+            leftHandDevice = InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);
+        if (!rightHandDevice.isValid)
+            rightHandDevice = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
+    }
 
-        return headDevice.isValid &&
-               headDevice.TryGetFeatureValue(CommonUsages.isTracked, out bool isTracked) &&
-               isTracked;
+    private void AplicarAlturaDePersonaSinDispositivos()
+    {
+        Transform origen = xrOriginTransform != null ? xrOriginTransform : transform;
+        Vector3 posicionCabeza = origen.position + Vector3.up * NoHeadsetControllerHeight;
+        // Ajusta solo la altura; reasignar la rotación aquí borraba el giro de
+        // ratón para escritorio y para simuladores sin pose de HMD rastreada.
+        headTransform.position = posicionCabeza;
     }
 
     private void UpdateCharacterControllerCenter()

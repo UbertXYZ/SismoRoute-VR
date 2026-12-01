@@ -73,10 +73,12 @@ MonoBehaviour:
   espacioCaminoHabitacion: 1
   cajaExtintorPrefab: {fileID: 7249464873966424456, guid: 6bfa1e5770d0b054fa26b0efdced1106, type: 3}
   alturaBaseExtintor: 1
+  bloqueoFuego: {fileID: 5695135354386712738, guid: 97ad4cae2fb20bf438436ffed2bf2ea7, type: 3}
   escaleraPrefab: {fileID: 0}
   cuatroEscaleras: 0
   anchoEscalera: 7
   largoEscalera: 5
   limiteEscaleraHabitacionX: 7
   limiteEscaleraHabitacionZ: 5
+  senalEvacuacionPrefab: {fileID: 3821137112088447694, guid: 915ea6c3427adea48b2121f4cda490cb, type: 3}
   bloqueos: []

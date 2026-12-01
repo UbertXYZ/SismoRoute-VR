@@ -33,6 +33,10 @@ public class PasilloConfig : MonoBehaviour
     public Transform losasSuperiores;
     public Transform contenedorLuces;
 
+    [Header("Señalización")]
+    public List<Transform> PuntosDeEvacuacion = new List<Transform>();
+    public List<ParedConfig> ParedesSenalizacion = new List<ParedConfig>();
+
     // Referencia de compatibilidad previa
     public Transform modelo => losasInferiores;
 
