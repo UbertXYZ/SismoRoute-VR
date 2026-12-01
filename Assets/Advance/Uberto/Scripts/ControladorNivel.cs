@@ -12,6 +12,7 @@ public class ControladorNivel : MonoBehaviour
         public float alturaPiso;
         public PisoConfig piso;
         public List<BloqueoEscalera> bloqueos = new List<BloqueoEscalera>();
+        public List<EscaleraConfig> escaleras = new List<EscaleraConfig>();
     }
 
     [Header("Pantalla de carga")]
@@ -32,6 +33,7 @@ public class ControladorNivel : MonoBehaviour
     [Header("Focos y bloqueos por piso")]
     [SerializeField] private List<FocoConfig> focos = new List<FocoConfig>();
     [SerializeField] private List<GrupoBloqueosPiso> bloqueosPorPiso = new List<GrupoBloqueosPiso>();
+    private readonly List<GameObject> bloqueosFuegoCentral = new List<GameObject>();
 
     private CanvasGroup grupoImagenCargando;
     private Vector3 desplazamientoSismoAplicado;
@@ -175,7 +177,8 @@ public class ControladorNivel : MonoBehaviour
 
         RecopilarFocosYBloqueos();
         AveriarLaMitadDeFocos();
-        PermitirActivacionBloqueosIntercalados();
+        ConfigurarBloqueosParaSismo();
+        StartCoroutine(ActivarFuegosCentralesEnSismo());
 
         tiempoSismo = 0f;
         if (cronometro != null)
@@ -196,9 +199,12 @@ public class ControladorNivel : MonoBehaviour
         }
 
         bloqueosPorPiso.Clear();
+        bloqueosFuegoCentral.Clear();
         alturaNivelRecopilacion = ObtenerAlturaNivel();
         Dictionary<int, GrupoBloqueosPiso> grupos = new Dictionary<int, GrupoBloqueosPiso>();
         HashSet<BloqueoEscalera> bloqueosIncluidos = new HashSet<BloqueoEscalera>();
+        HashSet<EscaleraConfig> escalerasIncluidas = new HashSet<EscaleraConfig>();
+        HashSet<GameObject> fuegosIncluidos = new HashSet<GameObject>();
 
         PCGPabellonUniversitario[] generadores = FindObjectsByType<PCGPabellonUniversitario>(
             FindObjectsInactive.Exclude, FindObjectsSortMode.None);
@@ -225,9 +231,27 @@ public class ControladorNivel : MonoBehaviour
             float altura = piso.transform.position.y;
             int clave = CalcularClavePiso(altura);
             GrupoBloqueosPiso grupo = ObtenerOCrearGrupo(grupos, clave, altura, piso);
+            piso.PrepararBloqueosFuegoCentral();
+            foreach (EscaleraConfig escalera in piso.ObtenerEscalerasConfig())
+            {
+                if (escalera == null || !escalerasIncluidas.Add(escalera))
+                    continue;
+
+                grupo.escaleras.Add(escalera);
+                BloqueoEscalera bloqueo = escalera.ObtenerBloqueoEscalera();
+                if (bloqueo != null && bloqueosIncluidos.Add(bloqueo))
+                    grupo.bloqueos.Add(bloqueo);
+            }
+
+            foreach (GameObject fuego in piso.ObtenerBloqueosFuegoCentral())
+            {
+                if (fuego != null && fuegosIncluidos.Add(fuego))
+                    bloqueosFuegoCentral.Add(fuego);
+            }
+
             foreach (BloqueoEscalera bloqueo in piso.ObtenerBloqueosEscalera())
             {
-                if (bloqueo != null && bloqueo.gameObject.activeInHierarchy && bloqueosIncluidos.Add(bloqueo))
+                if (bloqueo != null && bloqueosIncluidos.Add(bloqueo))
                     grupo.bloqueos.Add(bloqueo);
             }
         }
@@ -251,6 +275,7 @@ public class ControladorNivel : MonoBehaviour
         foreach (GrupoBloqueosPiso grupo in grupos.Values)
         {
             grupo.bloqueos.Sort(CompararPosicionDeEscalera);
+            grupo.escaleras.Sort(CompararEscaleras);
             bloqueosPorPiso.Add(grupo);
         }
         bloqueosPorPiso.Sort((a, b) => a.clavePiso.CompareTo(b.clavePiso));
@@ -311,7 +336,11 @@ public class ControladorNivel : MonoBehaviour
 
         float altura = bloqueo.transform.position.y;
         int clave = CalcularClavePiso(altura);
-        ObtenerOCrearGrupo(grupos, clave, altura, null).bloqueos.Add(bloqueo);
+        GrupoBloqueosPiso grupo = ObtenerOCrearGrupo(grupos, clave, altura, null);
+        grupo.bloqueos.Add(bloqueo);
+        EscaleraConfig escalera = bloqueo.GetComponentInParent<EscaleraConfig>();
+        if (escalera != null && !grupo.escaleras.Contains(escalera))
+            grupo.escaleras.Add(escalera);
     }
 
     private void EstablecerFocosNormales()
@@ -345,57 +374,170 @@ public class ControladorNivel : MonoBehaviour
 
     private void DesactivarTodosLosBloqueos()
     {
+        foreach (GameObject fuego in bloqueosFuegoCentral)
+        {
+            if (fuego != null)
+                fuego.SetActive(false);
+        }
+
         foreach (GrupoBloqueosPiso grupo in bloqueosPorPiso)
         {
+            foreach (EscaleraConfig escalera in grupo.escaleras)
+            {
+                if (escalera != null)
+                    escalera.ConfigurarBloqueoSismo(false, TipoBloqueoEscalera.Roca);
+            }
+
             foreach (BloqueoEscalera bloqueo in grupo.bloqueos)
                 DesactivarBloqueo(bloqueo);
         }
     }
 
-    private void PermitirActivacionBloqueosIntercalados()
+    private void ConfigurarBloqueosParaSismo()
     {
         DesactivarTodosLosBloqueos();
-        if (bloqueosPorPiso.Count < 2)
+
+        int indicePisoSuperior = ObtenerIndicePisoSuperiorConEscaleras();
+        if (indicePisoSuperior < 1)
             return;
 
-        GrupoBloqueosPiso pisoSuperior = bloqueosPorPiso[bloqueosPorPiso.Count - 1];
-        int cantidadEscaleras = pisoSuperior.bloqueos.Count;
-        if (cantidadEscaleras == 0)
+        int cantidadEscaleras = bloqueosPorPiso[indicePisoSuperior].escaleras.Count;
+        if (cantidadEscaleras != 2 && cantidadEscaleras != 4)
             return;
 
-        int cantidadSeleccionada = cantidadEscaleras == 2 || cantidadEscaleras == 4
-            ? cantidadEscaleras / 2
-            : Mathf.Clamp(Mathf.CeilToInt(cantidadEscaleras / 2f), 1, cantidadEscaleras);
-
-        List<int> posiciones = new List<int>(cantidadEscaleras);
-        for (int i = 0; i < cantidadEscaleras; i++)
-            posiciones.Add(i);
-        for (int i = posiciones.Count - 1; i > 0; i--)
+        if (cantidadEscaleras == 2)
         {
-            int indiceAleatorio = Random.Range(0, i + 1);
-            (posiciones[i], posiciones[indiceAleatorio]) = (posiciones[indiceAleatorio], posiciones[i]);
+            ConfigurarEscalerasDeDos(indicePisoSuperior);
+            return;
         }
 
-        HashSet<int> seleccionadas = new HashSet<int>();
-        for (int i = 0; i < cantidadSeleccionada; i++)
-            seleccionadas.Add(posiciones[i]);
+        ConfigurarEscalerasDeCuatro(indicePisoSuperior);
+    }
 
-        // Se recorre desde el último piso hasta el segundo; la planta baja queda libre.
-        int alternancia = 0;
-        for (int indicePiso = bloqueosPorPiso.Count - 1; indicePiso >= 1; indicePiso--)
+    private IEnumerator ActivarFuegosCentralesEnSismo()
+    {
+        foreach (GameObject objeto in bloqueosFuegoCentral)
         {
-            List<BloqueoEscalera> escaleras = bloqueosPorPiso[indicePiso].bloqueos;
-            for (int posicion = 0; posicion < escaleras.Count; posicion++)
+            if (objeto == null)
+                continue;
+
+            FuegoAlto fuego = objeto.GetComponent<FuegoAlto>();
+            if (fuego != null)
+                fuego.activarAlIniciar = false;
+            objeto.SetActive(true);
+        }
+
+        // Permite que Start de los prefabs de fuego inicialice sus colliders y luz
+        // antes de lanzar la secuencia de partículas y bloqueo de ruta.
+        yield return null;
+
+        foreach (GameObject objeto in bloqueosFuegoCentral)
+        {
+            if (objeto == null || !objeto.activeInHierarchy)
+                continue;
+
+            FuegoAlto fuego = objeto.GetComponent<FuegoAlto>();
+            if (fuego == null)
+                continue;
+
+            fuego.activarAlIniciar = false;
+            fuego.Activar();
+        }
+    }
+
+    private int ObtenerIndicePisoSuperiorConEscaleras()
+    {
+        for (int i = bloqueosPorPiso.Count - 1; i >= 0; i--)
+        {
+            if (bloqueosPorPiso[i].escaleras.Count > 0)
+                return i;
+        }
+        return -1;
+    }
+
+    private void ConfigurarEscalerasDeDos(int indicePisoSuperior)
+    {
+        int indiceSeleccionado = Random.Range(0, 2);
+        for (int indicePiso = indicePisoSuperior; indicePiso >= 1; indicePiso--)
+        {
+            List<EscaleraConfig> escaleras = bloqueosPorPiso[indicePiso].escaleras;
+            if (escaleras.Count < 2)
+                continue;
+
+            EscaleraConfig seleccionada = escaleras[indiceSeleccionado];
+            TipoBloqueoEscalera tipo = indicePiso == indicePisoSuperior
+                ? TipoBloqueoEscalera.Roca
+                : DeterminarTipoBloqueoInferior(indicePiso, seleccionada);
+            PrepararEscaleraActivable(seleccionada, tipo);
+            indiceSeleccionado = 1 - indiceSeleccionado;
+        }
+    }
+
+    private void ConfigurarEscalerasDeCuatro(int indicePisoSuperior)
+    {
+        for (int indicePiso = indicePisoSuperior; indicePiso >= 1; indicePiso--)
+        {
+            List<EscaleraConfig> escaleras = bloqueosPorPiso[indicePiso].escaleras;
+            if (escaleras.Count < 4)
+                continue;
+
+            List<int> indices = new List<int> { 0, 1, 2, 3 };
+            for (int i = indices.Count - 1; i > 0; i--)
             {
-                bool usarSeleccion = (alternancia % 2) == 0;
-                bool permitirActivacion = seleccionadas.Contains(posicion) == usarSeleccion;
-                if (permitirActivacion)
-                    PermitirActivacionBloqueo(escaleras[posicion]);
-                else
-                    DesactivarBloqueo(escaleras[posicion]);
+                int aleatorio = Random.Range(0, i + 1);
+                (indices[i], indices[aleatorio]) = (indices[aleatorio], indices[i]);
             }
-            alternancia++;
+
+            HashSet<int> seleccionados = new HashSet<int> { indices[0], indices[1] };
+            foreach (int indice in seleccionados)
+            {
+                EscaleraConfig escalera = escaleras[indice];
+                TipoBloqueoEscalera tipo = indicePiso == indicePisoSuperior
+                    ? TipoBloqueoEscalera.Roca
+                    : DeterminarTipoBloqueoInferior(indicePiso, escalera);
+                PrepararEscaleraActivable(escalera, tipo);
+            }
         }
+    }
+
+    private TipoBloqueoEscalera DeterminarTipoBloqueoInferior(
+        int indicePiso, EscaleraConfig escalera)
+    {
+        EscaleraConfig superior = BuscarEscaleraSuperior(indicePiso, escalera.name);
+        if (indicePiso > 0 && superior != null && superior.ActivableEnSismo
+            && superior.TipoBloqueo == TipoBloqueoEscalera.Roca)
+            return TipoBloqueoEscalera.Fuego;
+
+        return TipoBloqueoEscalera.Roca;
+    }
+
+    private EscaleraConfig BuscarEscaleraSuperior(int indicePiso, string nombre)
+    {
+        if (indicePiso + 1 >= bloqueosPorPiso.Count)
+            return null;
+
+        foreach (EscaleraConfig escalera in bloqueosPorPiso[indicePiso + 1].escaleras)
+        {
+            if (escalera != null && string.Equals(escalera.name, nombre, System.StringComparison.Ordinal))
+                return escalera;
+        }
+        return null;
+    }
+
+    private void PrepararEscaleraActivable(EscaleraConfig escalera, TipoBloqueoEscalera tipo)
+    {
+        if (escalera == null)
+            return;
+
+        escalera.ConfigurarBloqueoSismo(true, tipo);
+        int indicePiso = bloqueosPorPiso.FindIndex(grupo => grupo.escaleras.Contains(escalera));
+        escalera.escaleraSuperior = indicePiso >= 0
+            ? BuscarEscaleraSuperior(indicePiso, escalera.name)
+            : null;
+
+        BloqueoEscalera bloqueo = escalera.ObtenerBloqueoEscalera();
+        if (bloqueo != null && bloqueo.gameObject.activeInHierarchy)
+            PermitirActivacionBloqueo(bloqueo);
     }
 
     private static void PermitirActivacionBloqueo(BloqueoEscalera bloqueo)
@@ -434,6 +576,11 @@ public class ControladorNivel : MonoBehaviour
         return comparacionX != 0
             ? comparacionX
             : a.transform.position.z.CompareTo(b.transform.position.z);
+    }
+
+    private static int CompararEscaleras(EscaleraConfig a, EscaleraConfig b)
+    {
+        return string.CompareOrdinal(a != null ? a.name : string.Empty, b != null ? b.name : string.Empty);
     }
 
     private static string NombreEscalera(BloqueoEscalera bloqueo)

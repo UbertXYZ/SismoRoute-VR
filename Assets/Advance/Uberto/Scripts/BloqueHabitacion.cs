@@ -277,7 +277,10 @@ public class BloqueHabitacion : MonoBehaviour
             int corteCol = cortesN[k];
 
             float bordeIzq = CalcularPosicionXBordeDerechoCelda(corteCol - 1, cortesN);
-            float centerX = bordeIzq + anchoPasillo / 2f;
+            // El borde calculado es la cara interior de la pared derecha de la
+            // habitación. El pasillo empieza después de todo el grosor de esa
+            // pared, igual que el límite de la habitación del lado opuesto.
+            float centerX = bordeIzq + grosorPared + anchoPasillo / 2f;
 
             GameObject go = Instantiate(pasilloPrefab, transform);
             go.name = $"Pasillo_Z_{k + 1}";
