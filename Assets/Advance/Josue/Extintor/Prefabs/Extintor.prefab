@@ -795,6 +795,7 @@ GameObject:
   - component: {fileID: 8950486580165020313}
   - component: {fileID: 1323501814473757809}
   - component: {fileID: 2239825013194834498}
+  - component: {fileID: 3221313889010279472}
   - component: {fileID: 2022152982911993347}
   m_Layer: 0
   m_Name: Extintor
@@ -1007,6 +1008,21 @@ MonoBehaviour:
   m_LimitAngularVelocity: 0
   m_MaxLinearVelocityDelta: 10
   m_MaxAngularVelocityDelta: 20
+--- !u!114 &3221313889010279472
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 5081032933701880193}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: fb0a5e798a4fc1f9e8ef998292658bb9, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::AgarreSoloDeCercaJosue
+  distanciaMaxima: 0.35
+  bloquearTambienElResaltado: 1
+  medirHastaElBorde: 1
 --- !u!114 &2022152982911993347
 MonoBehaviour:
   m_ObjectHideFlags: 0

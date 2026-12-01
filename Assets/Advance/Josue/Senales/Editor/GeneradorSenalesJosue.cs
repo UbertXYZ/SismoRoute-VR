@@ -15,6 +15,11 @@ public static class GeneradorSenalesJosue
     const string Prefabs = Base + "/Prefabs";
     const float AlturaPoste = 2.0f;   // altura del centro del cartel en la version con poste
     const float AltoCartel = 0.5f;    // alto del cartel en metros (el ancho sale de la proporcion de la imagen)
+    const float GrosorBorde = 0.03f;  // cuanto sobresale el contorno luminoso por cada lado
+
+    // Brillo de la emision. Mas de 1 = luminoso; con Bloom activado ademas produce halo.
+    const float intensidadBorde = 3.5f;
+    const float intensidadCartel = 1.3f;
 
     public enum Forma { Botiquin, Extintor, RiesgoElectrico, ZonaSeguraSismos, Salida }
 
@@ -35,23 +40,21 @@ public static class GeneradorSenalesJosue
     public static string RutaPrefab(Forma f, bool pared) => Prefabs + "/Senal_" + f + (pared ? "_Pared" : "_Poste") + ".prefab";
     static string RutaTextura(Forma f) => Texturas + "/Senal_" + f + ".png";
 
-    static Material MaterialDe(Forma f, Texture2D tex)
+    // Color del contorno luminoso de cada senal (el mismo de la imagen).
+    static Color ColorDe(Forma f)
     {
-        AsegurarCarpeta(Mats);
-        string ruta = Mats + "/Senal_" + f + ".mat";
-        var m = AssetDatabase.LoadAssetAtPath<Material>(ruta);
-        if (m != null) return m;
-
-        // Sin iluminacion (Unlit): la senal se ve con los colores de la imagen aunque el pasillo este oscuro.
-        Shader sh = Shader.Find("Universal Render Pipeline/Unlit");
-        if (sh == null) sh = Shader.Find("Universal Render Pipeline/Lit");
-        m = new Material(sh);
-        if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", tex);
-        if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", Color.white);
-        m.mainTexture = tex;
-        AssetDatabase.CreateAsset(m, ruta);
-        return m;
+        switch (f)
+        {
+            case Forma.Botiquin:
+            case Forma.Extintor: return new Color(1f, 0.12f, 0.12f);          // rojo
+            case Forma.RiesgoElectrico: return new Color(1f, 0.85f, 0.05f);   // amarillo
+            default: return new Color(0.15f, 1f, 0.45f);                      // verde
+        }
     }
+
+    // El cartel emite su propia imagen: se lee aunque el pasillo este a oscuras.
+    static Material MaterialDe(Forma f, Texture2D tex) =>
+        CrearMatEmisivo(Mats, "Senal_" + f, Color.white, intensidadCartel, tex);
 
     static GameObject Crear(Forma forma, bool pared)
     {
@@ -71,6 +74,12 @@ public static class GeneradorSenalesJosue
         if (!pared)
             Pieza(PrimitiveType.Cylinder, "Poste", raiz.transform, new Vector3(0, y / 2f, 0.04f),
                   new Vector3(0.05f, y / 2f, 0.05f), CrearMat(Mats, "SenalGris", new Color(0.35f, 0.35f, 0.35f)), null, true);
+
+        // Contorno luminoso: un cubo un poco mas grande, justo detras del cartel, con material emisivo.
+        // Sobresale 'GrosorBorde' por cada lado y se ve brillante aunque el pasillo este oscuro.
+        var matBorde = CrearMatEmisivo(Mats, "SenalBorde_" + forma, ColorDe(forma), intensidadBorde);
+        Pieza(PrimitiveType.Cube, "ContornoLuminoso", raiz.transform, new Vector3(0, y, 0.008f),
+              new Vector3(ancho + GrosorBorde * 2f, AltoCartel + GrosorBorde * 2f, 0.012f), matBorde);
 
         // La imagen queda en la cara -Z (el frente). Se gira 180 grados sobre Z (el eje de frente) porque
         // el cubo la mostraba boca abajo; asi se ve derecha y el frente sigue siendo -Z.

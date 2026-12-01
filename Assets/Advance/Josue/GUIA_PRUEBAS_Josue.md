@@ -30,12 +30,12 @@ No necesitas escribir comandos. Todo se hace con clics dentro de Unity.
 | Mirar | mantén **botón derecho** del mouse y muévelo |
 | Activar la mano derecha | mantén **`Espacio`** (o pulsa `Y` para dejarla fija; `Esc` la suelta) |
 | Apuntar la mano | con la mano activa, mueve el mouse. La rueda del mouse acerca/aleja |
-| Agarrar | apunta al objeto y pulsa **`G`** |
+| Agarrar | **acerca la mano** al objeto (menos de 0.35 m) y pulsa **`G`**. De lejos no se puede: es a propósito |
 | Gatillo / usar | **clic izquierdo** (con la mano activa) |
 | Rociar el extintor | agarrado: clic izquierdo, o mantén **`F`** |
 
-5. Camina hacia el extintor suelto (en el piso, a tu derecha), agárralo, apunta la boquilla al fuego y rocía ~3 s seguidos. El fuego se apaga. Arriba a la izquierda ves la carga y el estado del fuego.
-6. Mira las **5 señales** en fila a la derecha (Botiquín, Extintor, Riesgo eléctrico, Zona segura, Salida; en pared y en poste).
+5. Camina hacia el extintor suelto (en el piso, a tu derecha). **Tienes que estar pegado a él**: desde lejos no se resalta ni se agarra (el extintor solo se toma de cerca). Agárralo, apunta la boquilla al fuego y rocía ~3 s seguidos. El fuego se apaga. Arriba a la izquierda ves la carga y el estado del fuego.
+6. Mira las **5 señales** en fila a la derecha; fíjate en el **contorno luminoso** de cada una (se nota más si apagas las luces de la escena) (Botiquín, Extintor, Riesgo eléctrico, Zona segura, Salida; en pared y en poste).
 
 Si esto funciona, ya sabes manejar el simulador.
 
