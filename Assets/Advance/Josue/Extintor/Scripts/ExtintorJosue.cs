@@ -31,6 +31,13 @@ public class ExtintorJosue : MonoBehaviour
     [Tooltip("Para probar rapido: rociar con F aunque no este agarrado.")]
     public bool rociarSinAgarrar = false;
 
+    [Header("Agarre")]
+    [Tooltip("Solo se puede agarrar con la mano cerca, nunca de lejos con el rayo. Si al objeto le falta " +
+             "el componente AgarreSoloDeCercaJosue, se le agrega solo (util en escenas que traen copias antiguas del prefab).")]
+    public bool soloSeAgarraDeCerca = true;
+    [Tooltip("Distancia maxima (m) de la mano al extintor para poder agarrarlo.")]
+    [Min(0.05f)] public float distanciaDeAgarre = 0.35f;
+
     [Header("Audio")]
     [Tooltip("Clic al agarrar/soltar. El generador pone el click de Jheeremy (Jheeremy/Video).")]
     public AudioClip sonidoClic;
@@ -52,6 +59,16 @@ public class ExtintorJosue : MonoBehaviour
         _carga = segundosDeCarga;
         _agarre = GetComponent<XRGrabInteractable>();
         if (boquilla == null) boquilla = transform;
+
+        // Garantiza el agarre solo de cerca aunque la escena traiga una copia antigua del prefab
+        // (por ejemplo los extintores que ya estaban dentro de los gabinetes del edificio).
+        if (soloSeAgarraDeCerca && _agarre != null)
+        {
+            var filtro = GetComponent<AgarreSoloDeCercaJosue>();
+            if (filtro == null) filtro = gameObject.AddComponent<AgarreSoloDeCercaJosue>();
+            filtro.distanciaMaxima = distanciaDeAgarre;
+            filtro.enabled = true;
+        }
         if (medidor != null) _escalaMedidor = medidor.localScale;
 
         _audioChorro = CrearAudio(true);
